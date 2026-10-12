@@ -90,7 +90,9 @@ if [ -n "${IN_PLACE}" ] && [ -d "${BUILD_DIR}/.git" ]; then
     cd "${BUILD_DIR}"
     # Submodules are seeded from the source checkout below. Do not let global
     # recursive-fetch settings try to fetch local-only submodule commits first.
-    git fetch --quiet --no-recurse-submodules \
+    # Fetch tags as well: the snap version script relies on release tags, and a
+    # tag added to a commit already in this clone may not be auto-fetched.
+    git fetch --quiet --no-recurse-submodules --tags \
         "${GIT_ROOT_DIR}" HEAD${ENSURE_MAIN:+ main}
     # Seed each existing submodule's object store from the matching submodule in
     # the source repo before the outer checkout below tries to update it. The
