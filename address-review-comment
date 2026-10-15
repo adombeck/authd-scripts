@@ -11,6 +11,7 @@ Supports:
   https://github.com/owner/repo/pull/123#pullrequestreview-456789
 """
 
+import json
 import re
 import shlex
 import subprocess
@@ -61,7 +62,6 @@ def get_review_comment(owner, repo, comment_id):
     )
     if result.returncode != 0:
         die(f"Failed to fetch review comment {comment_id}: {result.stderr.strip()}")
-    import json
     return json.loads(result.stdout)
 
 
@@ -74,7 +74,6 @@ def get_pull_review(owner, repo, number, review_id):
     )
     if result.returncode != 0:
         die(f"Failed to fetch pull request review {review_id}: {result.stderr.strip()}")
-    import json
     return json.loads(result.stdout)
 
 
@@ -87,7 +86,6 @@ def get_issue_comment(owner, repo, comment_id):
     )
     if result.returncode != 0:
         die(f"Failed to fetch issue comment {comment_id}: {result.stderr.strip()}")
-    import json
     return json.loads(result.stdout)
 
 
@@ -99,11 +97,13 @@ def get_pr_branch(owner, repo, number):
 
 
 def guake_call(method, *args):
+    # gdbus expects arguments as GVariant expressions, not raw string values.
+    dbus_args = [json.dumps(arg, ensure_ascii=False) for arg in args]
     result = subprocess.run(
         ["gdbus", "call", "--session",
          "--dest", GUAKE_DBUS_DEST,
          "--object-path", GUAKE_DBUS_OBJECT,
-         "--method", f"{GUAKE_DBUS_IFACE}.{method}"] + list(args),
+         "--method", f"{GUAKE_DBUS_IFACE}.{method}"] + dbus_args,
         capture_output=True, text=True,
     )
     if result.returncode != 0:
