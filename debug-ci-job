@@ -205,8 +205,11 @@ def main():
     print(f"Workflow branch: {branch_name}")
 
     worktree_branch = branch_name
-    if run.get("event") == "push" and branch_name == "main":
-        worktree_branch = f"debug-ci-job-push-{run_id}-{job_id}"
+    if branch_name == "main":
+        event = run.get("event")
+        if not isinstance(event, str) or not event:
+            die(f"Workflow run {run_id} did not include an event")
+        worktree_branch = f"debug-ci-job-{event}-{run_id}-{job_id}"
         head_sha = run.get("head_sha")
         if not isinstance(head_sha, str) or not head_sha:
             die(f"Workflow run {run_id} did not include a head commit")

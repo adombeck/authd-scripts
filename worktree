@@ -278,7 +278,13 @@ create_worktree() {
         WORKSPACE_ABS="$(cd "$workspace" && pwd)"
         _clear_intellij_cache "$WORKSPACE_ABS"
         _reset_intellij_vcs_mapping "$WORKSPACE_ABS"
-    ) || return 1
+    )
+    # Do not put the subshell in an &&/|| list: doing so disables errexit
+    # inside it, allowing setup to continue after worktree creation fails.
+    _CW_STATUS=$?
+    if [ "$_CW_STATUS" -ne 0 ]; then
+        return "$_CW_STATUS"
+    fi
 
     cd "$workspace" || return 1
 }
