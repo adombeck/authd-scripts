@@ -7,6 +7,26 @@ git clone https://github.com/adombeck/authd-scripts .scripts
 echo /.scripts/ >> .git/info/exclude
 ```
 
+The artifact downloader, Go dependency reporter, and Go tool runners use shared
+commands from `canonical/desktop-engineering`. Add a checkout containing those
+commands to `PATH`, or select it explicitly:
+
+```bash
+export DESKTOP_ENGINEERING_DIR="$HOME/projects/desktop-engineering"
+```
+
+For a separate desktop-engineering worktree, point the variable at that
+worktree instead.
+
+The existing command names remain compatibility wrappers. Resolution uses
+`DESKTOP_ENGINEERING_DIR` when set, otherwise `PATH`, then
+`~/projects/desktop-engineering`. A missing shared command produces setup
+instructions rather than silently using a different version.
+The authd unit-test and E2E download presets retain their existing repository,
+artifact selections, environment variables, and output directories.
+`golangci-lint` and `govulncheck` now require a pinned version in the target
+repository's `tools/go.mod`; there is no implicit `latest` fallback.
+
 To enable the pre-push hook:
 
 ```bash
