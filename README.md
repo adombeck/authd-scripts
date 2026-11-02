@@ -27,6 +27,17 @@ artifact selections, environment variables, and output directories.
 `golangci-lint` and `govulncheck` now require a pinned version in the target
 repository's `tools/go.mod`; there is no implicit `latest` fallback.
 
+`worktree`, `debug-ci-job`, `fix-issue`, and `address-review-comment` also
+delegate to shared tools. The sourced worktree wrapper still changes the
+current shell's directory and enables IntelliJ setup; pass `--no-intellij`
+to disable it. The launchers retain Guake and IntelliJ defaults and target
+`${AUTHD_REPO_DIR:-$HOME/projects/authd}`. Override them with `--terminal current`,
+`--no-intellij`, and `--repo-dir <directory>`, or invoke the shared `de-*`
+commands directly for repository discovery and portable defaults.
+Autopilot and unrestricted agent permissions are no longer enabled implicitly;
+opt in with `--agent-arg=--autopilot` and `--agent-arg=--allow-all` if desired.
+The authd-specific hosted E2E-log launcher remains separate.
+
 To enable the pre-push hook:
 
 ```bash

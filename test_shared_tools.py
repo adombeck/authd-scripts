@@ -28,6 +28,10 @@ class SharedToolWrappersTests(unittest.TestCase):
             "updated-go-dependencies",
             "golangci-lint",
             "govulncheck",
+            "worktree",
+            "debug-ci-job",
+            "fix-issue",
+            "address-review-comment",
         ):
             shutil.copy2(SCRIPTS / name, self.scripts / name)
         self.shared = self.root / "shared checkout"
@@ -36,6 +40,9 @@ class SharedToolWrappersTests(unittest.TestCase):
             "de-download-ci-workflow-artifacts",
             "de-updated-go-dependencies",
             "de-go-tool",
+            "de-debug-ci-job",
+            "de-fix-issue",
+            "de-address-review-comment",
         ):
             command = self.shared / "bin" / name
             command.write_text(
@@ -106,6 +113,67 @@ class SharedToolWrappersTests(unittest.TestCase):
         result = self.run_wrapper("golangci-lint", "run")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("DESKTOP_ENGINEERING_DIR", result.stderr)
+
+    def test_workflow_wrappers_keep_authd_defaults_but_allow_overrides(self):
+        for name in ("debug-ci-job", "fix-issue", "address-review-comment"):
+            with self.subTest(name=name):
+                result = self.run_wrapper(
+                    name,
+                    "https://example.com/task",
+                    "--terminal",
+                    "current",
+                    "--no-intellij",
+                    "--repo-dir",
+                    "another checkout",
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(
+                    json.loads(result.stdout),
+                    [
+                        "--repo-dir",
+                        str(self.root / "projects/authd"),
+                        "--terminal",
+                        "guake",
+                        "--intellij",
+                        "https://example.com/task",
+                        "--terminal",
+                        "current",
+                        "--no-intellij",
+                        "--repo-dir",
+                        "another checkout",
+                    ],
+                )
+
+    def test_sourced_worktree_wrapper_changes_bash_and_zsh_directory(self):
+        path = self.root / "worktree with spaces"
+        path.mkdir()
+        command = self.shared / "bin/de-worktree"
+        command.write_text(
+            "#!/usr/bin/env python3\nimport os\nprint(os.environ['WORKTREE_RESULT'])\n"
+        )
+        command.chmod(0o755)
+        self.env["WORKTREE_RESULT"] = str(path)
+        for shell in ("bash", "zsh"):
+            if not shutil.which(shell):
+                continue
+            with self.subTest(shell=shell):
+                result = subprocess.run(
+                    [
+                        shell,
+                        "-c",
+                        'source "$1" topic; pwd',
+                        shell,
+                        str(self.scripts / "worktree"),
+                    ],
+                    check=False,
+                    env=self.env,
+                    cwd=self.root,
+                    text=True,
+                    capture_output=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.strip(), str(path))
 
 
 if __name__ == "__main__":
