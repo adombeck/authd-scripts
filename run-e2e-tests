@@ -212,7 +212,7 @@ PROVISION_ARGS+=("${LOCAL_DEB_ARGS[@]}")
 
 (
     cd "${GIT_ROOT}"
-    "${E2E_DIR}/vm/provision-authd.sh" "${PROVISION_ARGS[@]}"
+    "${E2E_DIR}/vm/provision.sh" "${PROVISION_ARGS[@]}"
 )
 
 # ------------------------------------------------------------------
