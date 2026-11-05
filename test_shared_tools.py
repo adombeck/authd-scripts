@@ -1,3 +1,5 @@
+import importlib.machinery
+import importlib.util
 import json
 import os
 import shutil
@@ -5,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parent
 
@@ -174,6 +177,94 @@ class SharedToolWrappersTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), str(path))
+
+
+class DebugE2EWorktreeTests(unittest.TestCase):
+    def setUp(self):
+        loader = importlib.machinery.SourceFileLoader(
+            "debug_ci_e2e_test", str(SCRIPTS / "debug-ci-e2e-test"),
+        )
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        self.script = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.script)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.repo = self.root / "authd"
+        subprocess.run(["git", "init", "--quiet", str(self.repo)], check=True)
+        subprocess.run(
+            ["git", "-C", str(self.repo), "-c", "user.name=Test",
+             "-c", "user.email=test@example.invalid", "commit", "--quiet",
+             "--allow-empty", "-m", "Initial commit"],
+            check=True,
+        )
+        self.script.AUTHD_REPO = self.repo
+        self.branch = "dependabot/uv/e2e-tests/e2e-python-545dc70a9d"
+
+    def test_hosted_log_launch_uses_registered_worktree_path(self):
+        real_run = subprocess.run
+
+        for dirname in (
+            "authd-" + self.branch.replace("/", "-"),
+            "authd-debug-ci-job-42020481434-127221696800 with spaces",
+        ):
+            with self.subTest(dirname=dirname):
+                worktree = self.root / dirname
+                real_run(
+                    ["git", "-C", str(self.repo), "worktree", "add",
+                     "--quiet", "-B", self.branch, str(worktree)],
+                    check=True,
+                )
+
+                def run(command, **kwargs):
+                    if command[0] == "authd-worktree":
+                        return subprocess.CompletedProcess(command, 0)
+                    return real_run(command, **kwargs)
+
+                with (
+                    patch.object(self.script.subprocess, "run", side_effect=run),
+                    patch.object(self.script, "gh_api_json", side_effect=[
+                        {"event": "pull_request", "created_at": "2026-11-05T00:00:00Z",
+                         "head_branch": self.branch},
+                        {"head": {"ref": self.branch}},
+                    ]),
+                    patch.object(self.script.sys, "argv", [
+                        "debug-ci-e2e-test",
+                        "https://authd-e2e-test-logs.adrian-dombeck.workers.dev/"
+                        "pr-2197/run-42027555154-1/noble-authd-msentraid/log.html",
+                    ]),
+                    patch.object(self.script, "guake_call") as guake,
+                ):
+                    self.script.main()
+                launch = guake.call_args_list[0].args
+                self.assertEqual(launch[0], "execute_command")
+                self.assertIn(f" cd {self.script.shlex.quote(str(worktree))};", launch[1])
+                self.assertEqual(guake.call_args_list[1].args, ("show",))
+                real_run(
+                    ["git", "-C", str(self.repo), "worktree", "remove", str(worktree)],
+                    check=True,
+                )
+
+    def test_failed_worktree_command_stops_before_listing(self):
+        with patch.object(
+            self.script.subprocess, "run",
+            return_value=subprocess.CompletedProcess([], 1),
+        ) as run:
+            with self.assertRaises(SystemExit):
+                self.script.ensure_worktree(self.branch)
+        run.assert_called_once_with(["authd-worktree", self.branch], cwd=self.repo)
+
+    def test_success_without_registered_worktree_is_rejected(self):
+        real_run = subprocess.run
+
+        def run(command, **kwargs):
+            if command[0] == "authd-worktree":
+                return subprocess.CompletedProcess(command, 0)
+            return real_run(command, **kwargs)
+
+        with patch.object(self.script.subprocess, "run", side_effect=run):
+            with self.assertRaises(SystemExit):
+                self.script.ensure_worktree(self.branch)
 
 
 if __name__ == "__main__":

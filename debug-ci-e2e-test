@@ -149,6 +149,34 @@ def guake_call(method, *args):
     )
 
 
+def ensure_worktree(branch_name):
+    print(f"Ensuring worktree for {branch_name}...")
+    result = subprocess.run(["authd-worktree", branch_name], cwd=AUTHD_REPO)
+    if result.returncode != 0:
+        die("Failed to create/open worktree")
+
+    result = subprocess.run(
+        ["git", "--no-pager", "worktree", "list", "--porcelain", "-z"],
+        cwd=AUTHD_REPO,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        die(f"Could not list worktrees: {result.stderr.strip()}")
+
+    worktree_path = None
+    for field in result.stdout.split("\0"):
+        if field.startswith("worktree "):
+            worktree_path = Path(field.removeprefix("worktree "))
+        elif field == f"branch refs/heads/{branch_name}":
+            if worktree_path is not None and worktree_path.is_dir():
+                return worktree_path
+            die(f"Worktree was not created: {worktree_path}")
+        elif not field:
+            worktree_path = None
+    die(f"No worktree found for branch {branch_name}")
+
+
 def main():
     if len(sys.argv) != 2 or sys.argv[1] in ("-h", "--help"):
         print(__doc__.strip(), file=sys.stderr)
@@ -208,15 +236,7 @@ def main():
         print(f"Ensuring debug branch {worktree_branch} exists...")
         ensure_debug_branch(worktree_branch, branch_name)
 
-    worktree_dirname = worktree_branch.replace("/", "-")
-    worktree_path = AUTHD_REPO.parent / f"authd-{worktree_dirname}"
-
-    print(f"Ensuring worktree at {worktree_path}...")
-    result = subprocess.run(["authd-worktree", worktree_branch], cwd=AUTHD_REPO)
-    if result.returncode != 0:
-        die("Failed to create/open worktree")
-    if not worktree_path.is_dir():
-        die(f"Worktree was not created: {worktree_path}")
+    worktree_path = ensure_worktree(worktree_branch)
 
     github_run_url = (
         f"https://github.com/{owner}/{repo}/actions/runs/{run_id}"
