@@ -70,13 +70,20 @@ def parse_e2e_log_url(url):
     )
 
 
-def gh_api_json(path):
+def gh_api_json(path, allow_not_found=False):
     result = subprocess.run(
         ["gh", "api", path],
         capture_output=True,
         text=True,
     )
     if result.returncode != 0:
+        if allow_not_found:
+            try:
+                error = json.loads(result.stdout)
+            except json.JSONDecodeError:
+                error = None
+            if isinstance(error, dict) and str(error.get("status")) == "404":
+                return None
         die(f"gh api {path} failed: {result.stderr.strip()}")
 
     try:
@@ -95,7 +102,11 @@ def get_pr_branch(owner, repo, number):
 
 
 def get_run_metadata(owner, repo, run_id):
-    run = gh_api_json(f"repos/{owner}/{repo}/actions/runs/{run_id}")
+    run = gh_api_json(
+        f"repos/{owner}/{repo}/actions/runs/{run_id}", allow_not_found=True
+    )
+    if run is None:
+        return None
     if not isinstance(run, dict):
         die(f"Workflow run {run_id} returned an invalid response")
 
@@ -116,11 +127,11 @@ def get_run_metadata(owner, repo, run_id):
     return run
 
 
-def ensure_debug_branch(branch_name, base_branch):
+def ensure_debug_branch(branch_name, base_branch, repo_dir):
     branch_ref = f"refs/heads/{branch_name}"
     existing = subprocess.run(
         ["git", "show-ref", "--verify", "--quiet", branch_ref],
-        cwd=AUTHD_REPO,
+        cwd=repo_dir,
     )
     if existing.returncode == 0:
         return
@@ -129,7 +140,7 @@ def ensure_debug_branch(branch_name, base_branch):
 
     result = subprocess.run(
         ["git", "branch", branch_name, base_branch],
-        cwd=AUTHD_REPO,
+        cwd=repo_dir,
         capture_output=True,
         text=True,
     )
@@ -149,15 +160,15 @@ def guake_call(method, *args):
     )
 
 
-def ensure_worktree(branch_name):
+def ensure_worktree(branch_name, repo_dir):
     print(f"Ensuring worktree for {branch_name}...")
-    result = subprocess.run(["authd-worktree", branch_name], cwd=AUTHD_REPO)
+    result = subprocess.run(["authd-worktree", branch_name], cwd=repo_dir)
     if result.returncode != 0:
         die("Failed to create/open worktree")
 
     result = subprocess.run(
         ["git", "--no-pager", "worktree", "list", "--porcelain", "-z"],
-        cwd=AUTHD_REPO,
+        cwd=repo_dir,
         capture_output=True,
         text=True,
     )
@@ -188,11 +199,18 @@ def main():
     url = sys.argv[1]
     pr_number, event, run_id, run_attempt, target = parse_e2e_log_url(url)
 
-    if not AUTHD_REPO.is_dir():
-        die(f"authd repository not found: {AUTHD_REPO}")
+    owner = "canonical"
+    for repo in ("authd", "authd-private"):
+        run = get_run_metadata(owner, repo, run_id)
+        if run is not None:
+            break
+    else:
+        die(f"Workflow run {run_id} not found in canonical/authd or canonical/authd-private")
 
-    owner, repo = "canonical", "authd"
-    run = get_run_metadata(owner, repo, run_id)
+    repo_dir = AUTHD_REPO if repo == "authd" else AUTHD_REPO.with_name(repo)
+    if not repo_dir.is_dir():
+        die(f"{repo} repository not found: {repo_dir}")
+
     expected_event = "pull_request" if pr_number else event
     if run["event"] != expected_event:
         die(
@@ -234,9 +252,9 @@ def main():
 
     if not pr_number:
         print(f"Ensuring debug branch {worktree_branch} exists...")
-        ensure_debug_branch(worktree_branch, branch_name)
+        ensure_debug_branch(worktree_branch, branch_name, repo_dir)
 
-    worktree_path = ensure_worktree(worktree_branch)
+    worktree_path = ensure_worktree(worktree_branch, repo_dir)
 
     github_run_url = (
         f"https://github.com/{owner}/{repo}/actions/runs/{run_id}"

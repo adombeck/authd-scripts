@@ -251,7 +251,7 @@ class DebugE2EWorktreeTests(unittest.TestCase):
             return_value=subprocess.CompletedProcess([], 1),
         ) as run:
             with self.assertRaises(SystemExit):
-                self.script.ensure_worktree(self.branch)
+                self.script.ensure_worktree(self.branch, self.repo)
         run.assert_called_once_with(["authd-worktree", self.branch], cwd=self.repo)
 
     def test_success_without_registered_worktree_is_rejected(self):
@@ -264,7 +264,78 @@ class DebugE2EWorktreeTests(unittest.TestCase):
 
         with patch.object(self.script.subprocess, "run", side_effect=run):
             with self.assertRaises(SystemExit):
-                self.script.ensure_worktree(self.branch)
+                self.script.ensure_worktree(self.branch, self.repo)
+
+    def test_private_run_uses_private_checkout_and_artifact_repository(self):
+        private_repo = self.root / "authd-private"
+        private_repo.mkdir()
+        worktree = self.root / "private-worktree"
+        worktree.mkdir()
+        with (
+            patch.object(self.script, "gh_api_json", side_effect=[
+                None,
+                {"event": "pull_request", "created_at": "2026-11-12T00:00:00Z",
+                 "head_branch": self.branch},
+                {"head": {"ref": self.branch}},
+            ]) as api,
+            patch.object(self.script, "ensure_worktree", return_value=worktree) as ensure,
+            patch.object(self.script.sys, "argv", [
+                "debug-ci-e2e-test",
+                "https://authd-e2e-test-logs.adrian-dombeck.workers.dev/"
+                "pr-112/run-43042806939-2/resolute-authd-msentraid/log.html",
+            ]),
+            patch.object(self.script, "guake_call") as guake,
+        ):
+            self.script.main()
+
+        self.assertEqual(api.call_args_list[0].args, (
+            "repos/canonical/authd/actions/runs/43042806939",
+        ))
+        self.assertEqual(api.call_args_list[1].args, (
+            "repos/canonical/authd-private/actions/runs/43042806939",
+        ))
+        self.assertEqual(api.call_args_list[2].args, (
+            "repos/canonical/authd-private/pulls/112",
+        ))
+        ensure.assert_called_once_with(self.branch, private_repo)
+        launch = guake.call_args_list[0].args[1]
+        self.assertIn("https://github.com/canonical/authd-private/actions/runs/"
+                      "43042806939/attempts/2", launch)
+        self.assertIn("--repo canonical/authd-private", launch)
+        self.assertIn(f" cd {worktree};", launch)
+
+    def test_missing_run_in_both_repositories_does_not_create_worktree(self):
+        with (
+            patch.object(self.script, "gh_api_json", return_value=None) as api,
+            patch.object(self.script, "ensure_worktree") as ensure,
+            patch.object(self.script.sys, "argv", [
+                "debug-ci-e2e-test",
+                "https://authd-e2e-test-logs.adrian-dombeck.workers.dev/"
+                "pr-112/run-43042806939-2/resolute-authd-msentraid/log.html",
+            ]),
+        ):
+            with self.assertRaises(SystemExit):
+                self.script.main()
+        self.assertEqual(api.call_count, 2)
+        ensure.assert_not_called()
+
+    def test_only_not_found_errors_allow_repository_fallback(self):
+        for status in (404, 403, 500):
+            with (
+                self.subTest(status=status),
+                patch.object(self.script.subprocess, "run", return_value=(
+                    subprocess.CompletedProcess(
+                        [], 1, json.dumps({"status": str(status)}), "API error",
+                    )
+                )),
+            ):
+                if status == 404:
+                    self.assertIsNone(self.script.get_run_metadata("canonical", "authd", "123"))
+                    with self.assertRaises(SystemExit):
+                        self.script.gh_api_json("repos/canonical/authd/pulls/112")
+                else:
+                    with self.assertRaises(SystemExit):
+                        self.script.get_run_metadata("canonical", "authd", "123")
 
 
 if __name__ == "__main__":
