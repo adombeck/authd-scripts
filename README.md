@@ -85,6 +85,17 @@ Execute the scripts from the authd repo, like this:
 
 Check the usage messages of the scripts, they all support `--help` (except the Git hooks).
 
+To start a read-only Copilot triage session for a GitHub repository advisory:
+
+```
+.scripts/triage-security-advisory https://github.com/canonical/authd/security/advisories/GHSA-g3mp-hx6p-rp9m
+```
+
+The launcher uses `gh` with your existing GitHub authentication to read the
+advisory. It opens Guake by default; use `--terminal current` to stay in the
+current terminal or `--repo-dir <directory>` to select a checkout. Advisory
+content read by Copilot can appear in the local session transcript.
+
 To debug an end-to-end test run from its hosted log URL:
 
 ```

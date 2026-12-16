@@ -2,6 +2,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -177,6 +178,100 @@ class SharedToolWrappersTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), str(path))
+
+
+class AdvisoryTriageTests(unittest.TestCase):
+    URL = "https://github.com/canonical/authd/security/advisories/GHSA-aaaa-bbbb-cccc"
+
+    def setUp(self):
+        loader = importlib.machinery.SourceFileLoader(
+            "triage_security_advisory", str(SCRIPTS / "triage-security-advisory"),
+        )
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        self.script = importlib.util.module_from_spec(spec)
+        loader.exec_module(self.script)
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_current_terminal_reads_advisory_and_limits_copilot_to_read_tools(self):
+        def run(command, **kwargs):
+            if command[0] == "gh":
+                kwargs["stdout"].write('{"summary": "Mock advisory"}')
+            elif command[0] == "copilot":
+                directory = Path(command[command.index("--add-dir") + 1])
+                snapshot = directory / "advisory.json"
+                self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(json.loads(snapshot.read_text()), {"summary": "Mock advisory"})
+                self.assertIn(str(snapshot), command[-1])
+
+        with (
+            patch.dict(os.environ, {"COPILOT_HOME": str(self.root / ".copilot")}),
+            patch.object(self.script.sys, "argv", [
+                "triage-security-advisory", "--terminal", "current",
+                "--repo-dir", str(self.root), self.URL + "?view=1#details",
+            ]),
+            patch.object(self.script.subprocess, "run", side_effect=run) as commands,
+        ):
+            self.assertEqual(self.script.main(), 0)
+        gh, copilot = commands.call_args_list
+        self.assertEqual(gh.args[0], [
+            "gh", "api", "--hostname", "github.com", "--method", "GET",
+            "repos/canonical/authd/security-advisories/GHSA-aaaa-bbbb-cccc",
+        ])
+        self.assertEqual(copilot.kwargs["cwd"], self.root)
+        args = copilot.args[0]
+        self.assertEqual(
+            args[args.index("--available-tools") + 1:args.index("-i")],
+            ["view", "glob", "grep"],
+        )
+        self.assertEqual(list((self.root / ".copilot").iterdir()), [])
+
+    def test_guake_relaunch_preserves_checkout_and_strips_url_suffix(self):
+        checkout = self.root / "repo 'with spaces'"
+        checkout.mkdir()
+        with (
+            patch.dict(os.environ, {"AUTHD_REPO_DIR": str(checkout)}),
+            patch.object(self.script.sys, "argv", ["triage-security-advisory", self.URL + "/#details"]),
+            patch.object(self.script.subprocess, "run") as commands,
+        ):
+            self.assertEqual(self.script.main(), 0)
+        launch, show = (call.args[0] for call in commands.call_args_list)
+        self.assertTrue(launch[-2].endswith(".execute_command"))
+        self.assertEqual(shlex.split(json.loads(launch[-1])), [
+            str(SCRIPTS / "triage-security-advisory"), "--terminal", "current",
+            "--repo-dir", str(checkout), self.URL,
+        ])
+        self.assertTrue(show[-1].endswith(".show"))
+
+    def test_failed_fetch_does_not_launch_copilot(self):
+        with (
+            patch.dict(os.environ, {"COPILOT_HOME": str(self.root / ".copilot")}),
+            patch.object(self.script.sys, "argv", [
+                "triage-security-advisory", "--terminal", "current",
+                "--repo-dir", str(self.root), self.URL,
+            ]),
+            patch.object(
+                self.script.subprocess, "run",
+                side_effect=subprocess.CalledProcessError(1, ["gh"]),
+            ) as commands,
+            patch("sys.stderr"),
+        ):
+            self.assertEqual(self.script.main(), 1)
+        commands.assert_called_once()
+        self.assertEqual(list((self.root / ".copilot").iterdir()), [])
+
+    def test_non_github_url_is_rejected_before_launch(self):
+        url = self.URL.replace("github.com", "github.com.example.invalid")
+        with (
+            patch.object(self.script.sys, "argv", ["triage-security-advisory", url]),
+            patch.object(self.script.subprocess, "run") as commands,
+            patch("sys.stderr"),
+        ):
+            with self.assertRaises(SystemExit) as error:
+                self.script.main()
+        self.assertEqual(error.exception.code, 2)
+        commands.assert_not_called()
 
 
 class DebugE2EWorktreeTests(unittest.TestCase):
