@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+def main():
+    if os.environ.get("ALLOW_LONG_COMMIT_MESSAGE") == "1":
+        return 0
+
+    message = Path(sys.argv[1]).read_text(encoding="utf-8")
+    lines = message.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if line.rstrip().endswith(
+            " ------------------------ >8 ------------------------"
+        ):
+            message = "".join(lines[:index])
+            break
+    message = subprocess.run(
+        ["git", "stripspace", "--strip-comments"],
+        input=message,
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+
+    invalid = []
+    for number, line in enumerate(message.splitlines(), start=1):
+        without_long_urls = re.sub(
+            r"https?://\S+",
+            lambda match: "" if len(match[0]) > 72 else match[0],
+            line,
+        )
+        if len(without_long_urls.rstrip()) > 72:
+            invalid.append((number, len(line)))
+
+    if not invalid:
+        return 0
+
+    for number, length in invalid:
+        print(
+            f"commit-msg: line {number} has {length} characters (limit: 72)",
+            file=sys.stderr,
+        )
+    print(
+        "Wrap the message, or make an intentional exception with:\n"
+        "  ALLOW_LONG_COMMIT_MESSAGE=1 git commit ...",
+        file=sys.stderr,
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

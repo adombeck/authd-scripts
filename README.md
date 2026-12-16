@@ -52,6 +52,29 @@ For new branches, it compares against `origin/main`; if that ref or a merge
 base is unavailable, it runs lint conservatively. The lint cache remains per
 worktree to avoid stale paths.
 
+To enable the local commit-message hook in any repository, run this from
+that repository, adjusting the scripts path if needed:
+
+```bash
+ln -s "$HOME/projects/authd-scripts/commit-msg" \
+    "$(git rev-parse --git-path hooks)/commit-msg"
+```
+
+Inspect any existing hook before replacing it. The default hooks directory
+is shared by linked worktrees, so this enables the hook for all of them.
+The symlink is local Git metadata, not a tracked repository file.
+
+The hook requires Python 3 and rejects message lines longer than 72
+characters. URLs longer than 72 characters are allowed, but the remaining
+text on the line must still fit the limit. Editor comments and verbose
+diffs are ignored. It never rewrites the message.
+
+For an intentional exception on a single commit:
+
+```bash
+ALLOW_LONG_COMMIT_MESSAGE=1 git commit ...
+```
+
 # Usage
 
 Execute the scripts from the authd repo, like this:
@@ -60,7 +83,7 @@ Execute the scripts from the authd repo, like this:
 .scripts/build-authd-deb --help
 ```
 
-Check the usage messages of the scripts, they all support `--help` (except the pre-push hook).
+Check the usage messages of the scripts, they all support `--help` (except the Git hooks).
 
 To debug an end-to-end test run from its hosted log URL:
 
